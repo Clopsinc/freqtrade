@@ -1,0 +1,68 @@
+# Freqtrade with TimescaleDB support
+# Extended from base Dockerfile with PostgreSQL client libraries
+
+FROM python:3.13.8-slim-bookworm AS base
+
+# Setup env
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONFAULTHANDLER=1
+ENV PATH=/home/ftuser/.local/bin:$PATH
+ENV FT_APP_ENV="docker"
+
+# Prepare environment with PostgreSQL client
+RUN mkdir /freqtrade \
+  && apt-get update \
+  && apt-get -y install sudo libatlas3-base curl sqlite3 libgomp1 \
+     libpq5 postgresql-client \
+  && apt-get clean \
+  && useradd -u 1000 -G sudo -U -m -s /bin/bash ftuser \
+  && chown ftuser:ftuser /freqtrade \
+  # Allow sudoers
+  && echo "ftuser ALL=(ALL) NOPASSWD: /bin/chown" >> /etc/sudoers
+
+WORKDIR /freqtrade
+
+# Install dependencies
+FROM base AS python-deps
+RUN  apt-get update \
+  && apt-get -y install build-essential libssl-dev git libffi-dev libgfortran5 pkg-config cmake gcc \
+     libpq-dev \
+  && apt-get clean \
+  && pip install --upgrade pip wheel
+
+# Install dependencies including PostgreSQL driver
+COPY --chown=ftuser:ftuser requirements.txt requirements-hyperopt.txt requirements-docker.txt /freqtrade/
+USER ftuser
+RUN  pip install --user --no-cache-dir "numpy<3.0" \
+  && pip install --user --no-cache-dir -r requirements-docker.txt
+
+# Copy dependencies to runtime-image
+FROM base AS runtime-image
+COPY --from=python-deps /usr/local/lib /usr/local/lib
+ENV LD_LIBRARY_PATH=/usr/local/lib
+
+COPY --from=python-deps --chown=ftuser:ftuser /home/ftuser/.local /home/ftuser/.local
+
+USER ftuser
+# Install and execute
+COPY --chown=ftuser:ftuser . /freqtrade/
+
+RUN pip install -e . --user --no-cache-dir \
+  && mkdir -p /freqtrade/user_data/ \
+  && freqtrade install-ui
+
+# Copy entrypoint script
+COPY --chown=ftuser:ftuser docker-entrypoint.sh /usr/local/bin/
+USER root
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+USER ftuser
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8080/api/v1/health || exit 1
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+# Default to trade mode with TimescaleDB config
+CMD ["trade", "--config", "user_data/config_sol_timescale.json"]
