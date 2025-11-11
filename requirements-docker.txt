@@ -1,0 +1,14 @@
+# Docker-specific requirements for SOL Trading Strategy with TimescaleDB
+# This file includes all dependencies needed for the containerized environment
+
+# Base Freqtrade requirements
+-r requirements.txt
+
+# PostgreSQL/TimescaleDB driver
+psycopg2-binary==2.9.10
+
+# Hyperopt for parameter optimization
+-r requirements-hyperopt.txt
+
+# Plotting for visualization
+plotly==6.4.0
